@@ -532,6 +532,8 @@ section[id] { scroll-margin-top: calc(var(--sec-pad) * -1 + 24px); }
   line-height: 2.2;
 }
 
+.concept-text .ph { display: inline-block; }
+
 .blob-wrap { position: relative; max-width: 420px; justify-self: end; }
 
 .blob-wrap::before {
