@@ -667,6 +667,19 @@
         demoSave(db);
         return ok(stateOf());
       }
+      case 'survey': {
+        if (needOwner()) return needOwner();
+        const past = demoPastEvents();
+        return ok({
+          sources: ['X', '友達', 'VRChatのイベントカレンダー', 'その他'],
+          bests: ['接客', 'ドリンク', 'ワールド', 'ギミック'],
+          days: [
+            { date: past[0].date, count: 6, average: 4.5, stars: [0, 0, 1, 1, 4], source: { X: 3, 友達: 2, その他: 1 }, best: { 接客: 3, ドリンク: 2, ワールド: 1 },
+              comments: [{ time: '23:41', stars: 5, text: 'キャストさんがとても優しくて楽しかったです！' }, { time: '23:44', stars: 4, text: 'ドリンクの演出がかわいい' }] },
+            { date: past[1].date, count: 3, average: 4, stars: [0, 0, 1, 1, 1], source: { X: 1, VRChatのイベントカレンダー: 2 }, best: { ギミック: 2, 接客: 1 }, comments: [] }
+          ]
+        });
+      }
       default: return fail('不明な操作です');
     }
   }
@@ -692,7 +705,7 @@
   }
 
   const OWNER_TAB_KEY = 'exta-owner-tab';
-  const OWNER_TABS = ['status', 'create', 'placement', 'reservations', 'vip', 'history', 'manage'];
+  const OWNER_TABS = ['status', 'create', 'placement', 'reservations', 'vip', 'survey', 'history', 'manage'];
   let ownerTabReady = false;
 
   // オーナー画面のタブ切り替え。選んだタブは、再読み込みしても覚えている
@@ -703,6 +716,7 @@
     try { sessionStorage.setItem(OWNER_TAB_KEY, name); } catch (e) { /* storage unavailable */ }
     if (name === 'reservations') loadReservations(false);
     if (name === 'vip') loadVip(false);
+    if (name === 'survey') loadSurvey(false);
     if (name === 'create') loadNextOpen();
     if (name === 'manage') loadMaintenance();
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1595,6 +1609,73 @@
     if (vipAdjustKey && !res.candidates.some((c) => c.key === vipAdjustKey)) closeVipAdjust();
   }
 
+  /* ---------- アンケート ---------- */
+
+  let lastSurveyLoad = 0;
+
+  async function loadSurvey(force) {
+    if (!force && Date.now() - lastSurveyLoad < 10000) return;
+    lastSurveyLoad = Date.now();
+    say($('surveyMessage'), force ? '読み込み中…' : '');
+    const res = await api('survey');
+    if (!res.ok) {
+      lastSurveyLoad = 0;
+      if (!handleAuthError(res)) say($('surveyMessage'), res.error);
+      return;
+    }
+    say($('surveyMessage'), '');
+    renderSurvey(res);
+  }
+
+  // 「名前：回数」の横棒グラフ
+  function surveyBars(title, labels, counts, total) {
+    const box = el('div', 'staff-survey-block');
+    box.append(el('h4', 'staff-survey-title', title));
+    labels.forEach((label) => {
+      const n = counts[label] || 0;
+      const pct = total ? Math.round((n / total) * 100) : 0;
+      const row = el('div', 'staff-survey-row');
+      row.append(el('span', 'staff-survey-label', label));
+      const bar = el('span', 'staff-survey-bar');
+      const fill = el('span', 'staff-survey-fill');
+      fill.style.width = pct + '%';
+      bar.append(fill);
+      row.append(bar, el('span', 'staff-survey-num', `${n}人`));
+      box.append(row);
+    });
+    return box;
+  }
+
+  function renderSurvey(res) {
+    const wrap = $('surveyDays');
+    wrap.replaceChildren();
+    $('surveyEmpty').hidden = res.days.length > 0;
+    res.days.forEach((d, i) => {
+      const item = el('details', 'staff-history-item');
+      if (i === 0) item.open = true;
+      const avg = d.average === null || d.average === undefined ? '－' : `★${d.average.toFixed(1)}`;
+      item.append(el('summary', '', `${dateJa(d.date)} ／ ${d.count}人 ／ 満足度 ${avg}` + (d.comments.length ? ` ／ ひとこと ${d.comments.length}件` : '')));
+      const answered = d.stars.reduce((a, b) => a + b, 0);
+      const starCounts = {};
+      ['★5', '★4', '★3', '★2', '★1'].forEach((label, k) => { starCounts[label] = d.stars[4 - k]; });
+      const grid = el('div', 'staff-survey-grid');
+      grid.append(
+        surveyBars('今日の満足度', ['★5', '★4', '★3', '★2', '★1'], starCounts, answered),
+        surveyBars('何で知りましたか', res.sources, d.source, answered),
+        surveyBars('いちばん良かったのは', res.bests, d.best, answered)
+      );
+      item.append(grid);
+      item.append(el('h4', 'staff-survey-title', 'ひとこと'));
+      if (!d.comments.length) item.append(el('p', 'staff-muted staff-small', 'ありません'));
+      d.comments.forEach((c) => {
+        const line = el('p', 'staff-survey-comment');
+        line.append(el('span', 'staff-survey-meta', `${c.time}${c.stars ? ' ★' + c.stars : ''}`), document.createTextNode(c.text));
+        item.append(line);
+      });
+      wrap.append(item);
+    });
+  }
+
   async function loadVip(force) {
     if (!force && Date.now() - lastVipLoad < 10000) return;
     lastVipLoad = Date.now();
@@ -2048,6 +2129,7 @@
     $('historyRange').addEventListener('change', () => loadHistory(true));
     $('reservationReload').addEventListener('click', () => loadReservations(true));
     $('vipReload').addEventListener('click', () => loadVip(true));
+    $('surveyReload').addEventListener('click', () => loadSurvey(true));
     $('vipDraw').addEventListener('click', vipDraw);
     $('vipDecline').addEventListener('click', () => vipUndo('declined'));
     $('vipVoid').addEventListener('click', () => vipUndo('void'));
