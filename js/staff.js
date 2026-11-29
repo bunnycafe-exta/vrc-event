@@ -73,7 +73,7 @@
   function demoMessage(e) {
     const lines = ['【EXTA 出勤確認】', '次回の営業日が決まりました。', '', `日時：${dateJa(e.date)} ${e.startTime}〜${e.endTime}`, `回答期限：${dateJa(e.deadline.slice(0, 10))} ${e.deadline.slice(11, 16)}`];
     if (e.note) lines.push('', e.note);
-    lines.push('', 'ご都合を「出勤できます」「出勤できません」からお選びください。', '期限を過ぎると回答できなくなります。', '', '▼回答はこちら', 'https://bunnycafe-exta.github.io/vrc-event/staff.html');
+    lines.push('', 'ご都合を「出勤」「欠勤」「確認中」「休職」からお選びください。', '期限を過ぎると回答できなくなります。', '', '▼回答はこちら', 'https://bunnycafe-exta.github.io/vrc-event/staff.html');
     return lines.join('\n');
   }
 
@@ -282,10 +282,14 @@
     const eff = (e, name) => { const r = e.responses[name]; if (r && r.final) return r.final; return r && r.answer === 'yes' ? 'ok' : 'ng'; };
     const entryOf = (e) => {
       const out = { event: { id: e.id, date: e.date, startTime: e.startTime, endTime: e.endTime, deadline: e.deadline, note: e.note, phase: phase(e), message: demoMessage(e) }, myAnswer: '', placement: null };
-      if (user.role === 'cast') out.myAnswer = (e.responses[user.name] || {}).answer || '';
+      if (user.role === 'cast') {
+        const mine = e.responses[user.name] || {};
+        out.myAnswer = mine.answer || '';
+        out.myMemo = mine.answer === 'pending' ? mine.memo || '' : '';
+      }
       else {
-        const rows = DEMO_ALL.map(({ name, role }) => ({ name, role, answer: (e.responses[name] || {}).answer || '', final: (e.responses[name] || {}).final || '', effective: eff(e, name) }));
-        out.detail = { rows, counts: { yes: rows.filter((r) => r.answer === 'yes').length, no: rows.filter((r) => r.answer === 'no').length, none: rows.filter((r) => !r.answer).length, attend: rows.filter((r) => r.effective === 'ok').length } };
+        const rows = DEMO_ALL.map(({ name, role }) => ({ name, role, answer: (e.responses[name] || {}).answer || '', memo: (e.responses[name] || {}).answer === 'pending' ? (e.responses[name] || {}).memo || '' : '', final: (e.responses[name] || {}).final || '', effective: eff(e, name) }));
+        out.detail = { rows, counts: { yes: rows.filter((r) => r.answer === 'yes').length, no: rows.filter((r) => r.answer === 'no').length, pending: rows.filter((r) => r.answer === 'pending').length, leave: rows.filter((r) => r.answer === 'leave').length, none: rows.filter((r) => !r.answer).length, attend: rows.filter((r) => r.effective === 'ok').length } };
       }
       const placement = demoPlacement(db, e.date);
       const published = Boolean((db.published || {})[e.id]);
@@ -319,7 +323,10 @@
         const e = current();
         if (!e) return fail('現在、出勤の確認はありません');
         if (phase(e) === 'closed') return fail('締め切られました。オーナーに直接ご連絡ください');
-        e.responses[user.name] = { ...(e.responses[user.name] || {}), answer: p.answer, final: '' };
+        if (!['yes', 'no', 'pending', 'leave'].includes(p.answer)) return fail('回答が正しくありません');
+        const memo = p.answer === 'pending' ? String(p.memo || '').replace(/\s+/g, ' ').trim().replace(/^[=+\s]+/, '') : '';
+        if (memo.length > MEMO_MAX) return fail(`一言メモは${MEMO_MAX}文字以内で入力してください`);
+        e.responses[user.name] = { ...(e.responses[user.name] || {}), answer: p.answer, memo, final: '' };
         demoSave(db);
         return ok(stateOf());
       }
@@ -411,17 +418,19 @@
         let events = db.events.filter((e) => (e.status === 'active' || e.status === 'archived') && phase(e) === 'closed')
           .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1)));
         if (limit) events = events.slice(0, limit);
-        const mark = (name, e) => (eff(e, name) === 'ok' ? 'ok' : 'ng');
+        const mark = (name, e) => { const r = e.responses[name]; if (r && !r.final && r.answer === 'leave') return 'leave'; return eff(e, name) === 'ok' ? 'ok' : 'ng'; };
         return ok({
           events: events.map((e) => ({
             id: e.id, date: e.date, startTime: e.startTime, endTime: e.endTime,
             attend: DEMO_ALL.filter((x) => mark(x.name, e) === 'ok').map((x) => x.name),
-            absent: DEMO_ALL.filter((x) => mark(x.name, e) === 'ng').map((x) => x.name)
+            absent: DEMO_ALL.filter((x) => mark(x.name, e) === 'ng').map((x) => x.name),
+            leave: DEMO_ALL.filter((x) => mark(x.name, e) === 'leave').map((x) => x.name)
           })),
           people: DEMO_ALL.map(({ name, role }) => {
             const marks = events.map((e) => mark(name, e));
             const attended = marks.filter((x) => x === 'ok').length;
-            return { name, role, attended, total: marks.length, rate: marks.length ? Math.round((attended / marks.length) * 1000) / 10 : null, marks };
+            const total = marks.filter((x) => x !== 'leave').length;
+            return { name, role, attended, total, rate: total ? Math.round((attended / total) * 1000) / 10 : null, marks };
           })
         });
       }
@@ -714,6 +723,9 @@
     lastHistoryLoad = 0;
     lastReservationLoad = 0;
     $('reservationList').replaceChildren(); // 予約者の個人情報を画面に残さない
+    Object.keys(memoDrafts).forEach((k) => delete memoDrafts[k]); // 次にログインする人に、書きかけのメモを残さない
+    $('castEvents').replaceChildren();
+    say($('castMessageText'), '');
     $('rhDays').replaceChildren();
     $('rhCustomers').replaceChildren();
     reserveDays = {};
@@ -853,7 +865,9 @@
     say(msg, '入れ替えました。キャスト・スタッフの画面にも反映されます。', true);
   }
 
-  const ANSWER_LABEL = { yes: '出勤できます', no: '出勤できません', '': '未回答' };
+  const ANSWER_LABEL = { yes: '出勤', no: '欠勤', pending: '確認中', leave: '休職', '': '未回答' };
+  const MEMO_MAX = 60; // 「確認中」の一言メモの文字数（サーバーの MEMO_MAX と同じ）
+  const memoDrafts = {}; // 保存前のメモ（自動更新で画面を作り直しても消えないように）
 
   function deadlineLabel(deadline) {
     const [date, time] = deadline.split(' ');
@@ -898,34 +912,67 @@
       const block = el('div');
       block.append(el('p', 'staff-ask', closed ? 'あなたの回答' : 'この日時に出勤できますか？'));
       const actions = el('div', 'staff-answer-actions');
-      [['yes', '出勤できます'], ['no', '出勤できません']].forEach(([value, label]) => {
-        const btn = el('button', `staff-answer is-${value}` + (entry.myAnswer === value ? ' is-selected' : ''), label);
+      // サーバー（Apps Script）が古いあいだは、「確認中」「休職」を送れないので、2つだけ出す
+      ('myMemo' in entry ? ['yes', 'no', 'pending', 'leave'] : ['yes', 'no']).forEach((value) => {
+        const btn = el('button', `staff-answer is-${value}` + (entry.myAnswer === value ? ' is-selected' : ''), ANSWER_LABEL[value]);
         btn.type = 'button';
         btn.disabled = closed;
         btn.addEventListener('click', () => answer(value, e.id));
         actions.append(btn);
       });
       block.append(actions);
+      if (entry.myAnswer === 'pending') block.append(closed ? el('p', 'staff-memo-view', `一言メモ：${entry.myMemo || '（なし）'}`) : memoForm(entry));
       wrap.append(block);
     }
 
     const info = [];
     if (closed) info.push('回答は締め切られました。変更・追加はオーナーに直接ご連絡ください。');
     else if (entry.myAnswer) info.push('回答を受け付けました。（締め切りまでは変更できます）');
-    else info.push('締め切りまでに、どちらかを選んでください。');
-    if (entry.myAnswer && !entry.placement) info.push('配置場所が出るまでお待ちください。');
+    else info.push('締め切りまでに、いずれかを選んでください。');
+    if (!closed && entry.myAnswer === 'pending') info.push('出勤か欠勤かが決まったら、締め切りまでに選び直してください。');
+    if (entry.myAnswer === 'yes' && !entry.placement) info.push('配置場所が出るまでお待ちください。');
     const infoNode = el('p', 'staff-info', info.join('\n'));
     infoNode.style.whiteSpace = 'pre-line';
     wrap.append(infoNode);
     return wrap;
   }
 
+  // 「確認中」のときに、いつ頃分かるかを一言で書く欄
+  function memoForm(entry) {
+    const id = entry.event.id;
+    const form = el('form', 'staff-memo');
+    const field = el('label', 'staff-field');
+    const input = el('input', 'staff-memo-input');
+    input.type = 'text';
+    input.maxLength = MEMO_MAX;
+    input.placeholder = '例：30日の夜には分かります';
+    input.value = id in memoDrafts ? memoDrafts[id] : entry.myMemo || '';
+    input.addEventListener('input', () => { memoDrafts[id] = input.value; });
+    field.append(el('span', '', 'いつ頃、出勤か欠勤かを出せますか？（一言メモ）'), input);
+    const save = el('button', 'btn btn-outline', 'メモを保存');
+    save.type = 'submit';
+    form.append(field, save);
+    if (entry.myMemo) form.append(el('p', 'staff-memo-view', `保存済みのメモ：${entry.myMemo}`));
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      input.blur();
+      answer('pending', id, input.value);
+    });
+    return form;
+  }
+
   function renderCast(state) {
     const list = entriesOf(state);
     $('castEmpty').hidden = list.length > 0;
     const events = $('castEvents');
-    events.replaceChildren();
-    list.forEach((entry) => events.append(castEventBlock(entry)));
+    // メモを入力している最中は、自動更新で入力欄を作り直さない（締め切られたときは作り直す）
+    const focused = document.activeElement;
+    const typing = focused && focused.classList.contains('staff-memo-input') ? focused.closest('.staff-event') : null;
+    const keep = typing && list.some((x) => x.event.id === typing.dataset.eventId && x.event.phase === 'open' && x.myAnswer === 'pending');
+    if (!keep) {
+      events.replaceChildren();
+      list.forEach((entry) => events.append(castEventBlock(entry)));
+    }
 
     const placements = $('castPlacements');
     placements.replaceChildren();
@@ -988,14 +1035,16 @@
     if (!closed) $('reopenForm').hidden = true;
 
     const c = entry.detail.counts;
-    $('ownerCounts').textContent = `出勤できます ${c.yes}名 ／ 出勤できません ${c.no}名 ／ 未回答 ${c.none}名`;
+    $('ownerCounts').textContent = `出勤 ${c.yes}名 ／ 欠勤 ${c.no}名 ／ 確認中 ${c.pending || 0}名 ／ 休職 ${c.leave || 0}名 ／ 未回答 ${c.none}名`;
 
     const body = $('ownerBody');
     body.replaceChildren();
     entry.detail.rows.forEach((r) => {
       const tr = el('tr');
       tr.append(el('td', '', r.role === 'staff' ? `${r.name}（スタッフ）` : r.name));
-      tr.append(el('td', r.answer === 'yes' ? 'staff-answer-yes' : (r.answer === 'no' ? 'staff-answer-no' : ''), ANSWER_LABEL[r.answer]));
+      const answerCell = el('td', r.answer ? `staff-answer-${r.answer}` : '', ANSWER_LABEL[r.answer]);
+      if (r.answer === 'pending' && r.memo) answerCell.append(el('small', 'staff-memo-note', r.memo));
+      tr.append(answerCell);
       const judge = el('td');
       if (closed) {
         const group = el('div', 'staff-toggle');
@@ -1063,15 +1112,20 @@
 
   /* Cast actions */
 
-  async function answer(value, eventId) {
+  async function answer(value, eventId, memo) {
     const msg = $('castMessageText');
     say(msg, '');
-    const res = await api('answer', { answer: value, eventId });
+    // 4つのボタンを押したときは、入力中か保存済みのメモを、そのまま送る
+    const entry = entriesOf(currentState).find((x) => x.event.id === eventId);
+    const note = memo !== undefined ? memo : (eventId in memoDrafts ? memoDrafts[eventId] : (entry && entry.myMemo) || '');
+    const res = await api('answer', { answer: value, eventId, memo: value === 'pending' ? note : '' });
     if (!res.ok) {
       if (!handleAuthError(res)) { say(msg, res.error); await loadState(true); }
       return;
     }
+    delete memoDrafts[eventId];
     renderState(res);
+    if (memo !== undefined) say(msg, 'メモを保存しました', true);
   }
 
   /* Owner actions */
@@ -1303,7 +1357,8 @@
       tr.append(el('td', '', p.role === 'staff' ? `${p.name}（スタッフ）` : p.name));
       tr.append(el('td', 'staff-rate', p.rate === null ? '—' : `${p.rate}%`));
       tr.append(el('td', '', p.total ? `${p.attended}/${p.total}` : '—'));
-      p.marks.forEach((m) => tr.append(el('td', m === 'ok' ? 'staff-mark-ok' : 'staff-mark-ng', m === 'ok' ? '○' : (m === 'ng' ? '×' : ''))));
+      const MARK = { ok: ['staff-mark-ok', '○'], ng: ['staff-mark-ng', '×'], leave: ['staff-muted', '休'] };
+      p.marks.forEach((m) => tr.append(el('td', ...(MARK[m] || ['', '']))));
       body.append(tr);
     });
 
@@ -1313,6 +1368,7 @@
       const item = el('details', 'staff-history-item');
       item.append(el('summary', '', `${dateJa(e.date)} ${e.startTime}〜${e.endTime} ／ 出勤 ${e.attend.length}名 ・ 欠勤 ${e.absent.length}名`));
       item.append(el('p', '', `出勤：${e.attend.join('、') || '—'}`), el('p', '', `欠勤：${e.absent.join('、') || '—'}`));
+      if (e.leave && e.leave.length) item.append(el('p', '', `休職：${e.leave.join('、')}`));
       const rl = el('p', 'staff-reserve-line', '予約のお客様：読み込み中…');
       rl.dataset.eventDate = e.date;
       item.append(rl);

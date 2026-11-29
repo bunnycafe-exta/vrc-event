@@ -189,6 +189,9 @@
 .staff-mark-ng,
 .staff-answer-no { color: var(--st-ng); }
 
+.staff-answer-pending { color: #75520A; }
+.staff-answer-leave { color: #4F5864; }
+
 .issued-card { background: var(--st-tint); border: 1px solid var(--st-line); }
 .issued-value { background: var(--st-field); border: 1px solid var(--st-line); }
 

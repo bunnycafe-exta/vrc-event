@@ -57,7 +57,7 @@ const TARGETS = [
 const SHEETS = {
   Staff: ['id', 'name', 'role', 'salt', 'hash', 'active', 'joinedAt'],
   Events: ['eventId', 'date', 'startTime', 'endTime', 'deadline', 'note', 'status', 'createdAt'],
-  Responses: ['eventId', 'staffId', 'name', 'answer', 'final', 'updatedAt'],
+  Responses: ['eventId', 'staffId', 'name', 'answer', 'final', 'updatedAt', 'memo'],
   Placements: ['date', 'rotation', 'position', 'name', 'createdAt']
 };
 
@@ -79,7 +79,7 @@ function doGet() {
   } catch (err) {
     console.error(err);
   }
-  return json_({ ok: true, service: 'EXTA staff API', version: 23, next: next, reservationOpen: reservationOpen, maintenance: maintenanceOn_() });
+  return json_({ ok: true, service: 'EXTA staff API', version: 24, next: next, reservationOpen: reservationOpen, maintenance: maintenanceOn_() });
 }
 
 function doPost(e) {
@@ -316,7 +316,7 @@ function buildMessage_(e) {
   if (e.note) lines.push('', e.note);
   lines.push(
     '',
-    'ご都合を「出勤できます」「出勤できません」からお選びください。',
+    'ご都合を「出勤」「欠勤」「確認中」「休職」からお選びください。',
     '期限を過ぎると回答できなくなります。',
     '',
     '▼回答はこちら',
@@ -394,6 +394,9 @@ function cancelEvent_(user, req) {
 
 /* ---------- Responses ---------- */
 
+const ANSWERS = ['yes', 'no', 'pending', 'leave'];
+const MEMO_MAX = 60;
+
 function responsesOf_(eventId) {
   return readRows_('Responses').filter(r => String(r.eventId) === eventId);
 }
@@ -416,6 +419,7 @@ function detail_(e, responses) {
       role: String(c.role),
       answer: resp ? String(resp.answer) : '',
       final: resp ? String(resp.final) : '',
+      memo: resp && String(resp.answer) === 'pending' ? String(resp.memo || '') : '',
       effective: effectiveOf_(resp)
     };
   });
@@ -424,6 +428,8 @@ function detail_(e, responses) {
     counts: {
       yes: rows.filter(r => r.answer === 'yes').length,
       no: rows.filter(r => r.answer === 'no').length,
+      pending: rows.filter(r => r.answer === 'pending').length,
+      leave: rows.filter(r => r.answer === 'leave').length,
       none: rows.filter(r => !r.answer).length,
       attend: rows.filter(r => r.effective === 'ok').length
     }
@@ -432,13 +438,14 @@ function detail_(e, responses) {
 
 // 出勤確認1件ぶんの画面用データ
 function eventState_(user, e) {
-  const out = { event: eventView_(e), myAnswer: '', placement: null };
+  const out = { event: eventView_(e), myAnswer: '', myMemo: '', placement: null };
   const responses = responsesOf_(e.id);
   if (user.role === 'owner') {
     out.detail = detail_(e, responses);
   } else {
     const mine = responses.find(r => String(r.staffId) === user.id);
     out.myAnswer = mine ? String(mine.answer) : '';
+    out.myMemo = mine && out.myAnswer === 'pending' ? String(mine.memo || '') : '';
   }
   const placement = getPlacement_(e.date);
   if (user.role === 'owner') {
@@ -464,22 +471,37 @@ function state_(user) {
 function answer_(user, req) {
   if (user.role === 'owner') fail_('オーナーは回答の対象ではありません');
   const answer = String(req.answer);
-  if (answer !== 'yes' && answer !== 'no') fail_('回答が正しくありません');
+  // yes=出勤 / no=欠勤 / pending=確認中（いつ頃わかるかの一言メモを付けられる） / leave=休職
+  if (ANSWERS.indexOf(answer) < 0) fail_('回答が正しくありません');
+  // 一言メモは「確認中」のときだけ残す。先頭の = などは、数式として扱われないように取り除く
+  const memo = answer === 'pending' ? String(req.memo || '').replace(/\s+/g, ' ').trim().replace(/^[=+\s]+/, '') : '';
+  if (memo.length > MEMO_MAX) fail_('一言メモは' + MEMO_MAX + '文字以内で入力してください');
   const e = targetEvent_(req);
   if (!e) fail_('現在、出勤の確認はありません');
   if (phaseOf_(e) === 'closed') fail_('締め切られました。オーナーに直接ご連絡ください');
 
   const sh = sheet_('Responses');
+  ensureMemoColumn_(sh);
   const existing = responsesOf_(e.id).find(r => String(r.staffId) === user.id);
   const stamp = nowSecond_();
+  let row;
   if (existing) {
     sh.getRange(existing._row, 4).setValue(answer);
     sh.getRange(existing._row, 5).setValue(''); // 回答し直した人は、オーナーが決めた出勤／欠勤より新しい回答を優先する
     sh.getRange(existing._row, 6).setValue(stamp);
+    row = existing._row;
   } else {
     sh.appendRow([e.id, user.id, user.name, answer, '', stamp]);
+    row = sh.getLastRow();
   }
+  sh.getRange(row, 7).setNumberFormat('@').setValue(memo);
   return state_(user);
+}
+
+// 以前のバージョンで作った Responses シートに、メモの列の見出しがなければ足す
+function ensureMemoColumn_(sh) {
+  const cell = sh.getRange(1, 7);
+  if (String(cell.getValue()) !== 'memo') cell.setValue('memo').setFontWeight('bold');
 }
 
 function setFinal_(user, req) {
@@ -994,6 +1016,8 @@ function vipCastAttend_(date) {
   const cast = people.map(p => {
     if (String(p.role) === 'owner' || joinedOf_(p) > e.date) return { name: String(p.name), attend: 'unknown' };
     const resp = responses.find(r => String(r.staffId) === String(p.id));
+    // 締め切り前の「確認中」は、まだ分からない扱いにする
+    if (resp && !String(resp.final) && String(resp.answer) === 'pending' && phaseOf_(e) !== 'closed') return { name: String(p.name), attend: 'unknown' };
     return { name: String(p.name), attend: effectiveOf_(resp) === 'ok' ? 'ok' : 'ng' };
   });
   return { state: phaseOf_(e) === 'closed' ? 'closed' : 'open', cast: cast };
@@ -1201,18 +1225,20 @@ function history_(req) {
   const markOf = (p, e) => {
     if (joinedOf_(p) > e.date) return ''; // 登録前の営業日は対象外
     const resp = (byEvent[e.id] || []).find(r => String(r.staffId) === String(p.id));
+    if (resp && !String(resp.final) && String(resp.answer) === 'leave') return 'leave'; // 休職は、出勤率の対象外
     return effectiveOf_(resp) === 'ok' ? 'ok' : 'ng';
   };
 
   const eventsOut = events.map(e => ({
     id: e.id, date: e.date, startTime: e.startTime, endTime: e.endTime,
     attend: people.filter(p => markOf(p, e) === 'ok').map(p => String(p.name)),
-    absent: people.filter(p => markOf(p, e) === 'ng').map(p => String(p.name))
+    absent: people.filter(p => markOf(p, e) === 'ng').map(p => String(p.name)),
+    leave: people.filter(p => markOf(p, e) === 'leave').map(p => String(p.name))
   }));
   const peopleOut = people.map(p => {
     const marks = events.map(e => markOf(p, e));
     const attended = marks.filter(m => m === 'ok').length;
-    const total = marks.filter(m => m !== '').length;
+    const total = marks.filter(m => m === 'ok' || m === 'ng').length;
     return {
       name: String(p.name), role: String(p.role), attended: attended, total: total,
       rate: total ? Math.round(attended / total * 1000) / 10 : null, marks: marks

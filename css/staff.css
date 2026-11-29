@@ -274,8 +274,26 @@
   border-color: transparent;
 }
 
+.staff-answer.is-selected.is-pending {
+  color: #fff;
+  background: #8A6414;
+  border-color: transparent;
+}
+
+.staff-answer.is-selected.is-leave {
+  color: #fff;
+  background: #5E6670;
+  border-color: transparent;
+}
+
 .staff-answer:disabled { opacity: 0.45; cursor: not-allowed; }
 .staff-answer.is-selected:disabled { opacity: 1; }
+
+/* 「確認中」の一言メモ */
+.staff-memo { margin-top: 14px; }
+.staff-memo .staff-field { margin-bottom: 10px; }
+.staff-memo-view { margin-top: 10px; font-size: 0.85rem; overflow-wrap: anywhere; }
+.staff-memo-note { display: block; min-width: 9em; max-width: 16em; font-weight: 400; color: var(--color-brown-soft); white-space: normal; overflow-wrap: anywhere; }
 
 /* Owner */
 .staff-inline-form {
@@ -506,6 +524,8 @@
 
 .staff-answer-yes { color: #8FD3A6; font-weight: 700; }
 .staff-answer-no { color: #E8927A; font-weight: 700; }
+.staff-answer-pending { color: #E8C06A; font-weight: 700; }
+.staff-answer-leave { color: #B8C0CC; font-weight: 700; }
 
 .staff-toggle {
   display: inline-flex;
