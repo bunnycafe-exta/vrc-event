@@ -344,7 +344,7 @@ siteNav.querySelectorAll('.nav-link').forEach((link) => {
     }
     roleEl.textContent = roleText;
     nameEl.textContent = p.name || '';
-    avatarEl.textContent = p.avatar || '';
+    if (avatarEl) avatarEl.textContent = p.avatar || ''; // 使用アバターの欄は、いまは画面にない
 
     messageBlock.replaceChildren();
     const lines = p.message || [];
