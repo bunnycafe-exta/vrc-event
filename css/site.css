@@ -1716,7 +1716,6 @@ html.profile-open { overflow: hidden; }
    トップには新しい3件。4件以上あるときは「すべて見る」。1件ずつは、ポップアップで開く
    ========================================================================== */
 
-.news { padding-bottom: 0; }
 .news[hidden] { display: none; }
 
 .news-list { display: grid; gap: clamp(12px, 1.8vw, 18px); max-width: 860px; list-style: none; }
