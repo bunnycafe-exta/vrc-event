@@ -21,7 +21,7 @@
   } catch (e) { /* 保存できない環境では、通常どおり表示 */ }
 })();
 </script>
-<link rel="stylesheet" href="css/site.css?v=65">
+<link rel="stylesheet" href="css/site.css?v=66">
 </head>
 <body>
 
@@ -73,6 +73,7 @@
 
     <nav class="nav" id="siteNav">
       <ul class="nav-list">
+        <li data-news-nav hidden><a href="#news" class="nav-link">News</a></li>
         <li><a href="#concept" class="nav-link">Concept</a></li>
         <li><a href="#mascot" class="nav-link">Character</a></li>
         <li><a href="#menu" class="nav-link">Menu</a></li>
@@ -120,6 +121,20 @@
     </div>
 
     <div class="wave bottom"><svg viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 40 C 180 5 360 70 540 38 S 900 4 1080 36 S 1320 62 1440 30 L1440 60 L0 60Z" fill="#F6F1E4"/></svg></div>
+  </section>
+
+  <!-- ===== News（管理画面で書いたお知らせを、js/script.js が読み込んで出す。1件もないときは、ここごと出ない） ===== -->
+  <section class="news" id="news" hidden>
+    <div class="wrap">
+      <header class="head">
+        <p class="section-eyebrow">News</p>
+        <h2 class="section-title">お知らせ</h2>
+      </header>
+      <ul class="news-list" id="newsList"></ul>
+      <div class="news-more" id="newsMore" hidden>
+        <button type="button" class="btn btn-line" id="newsAllBtn">お知らせをすべて見る</button>
+      </div>
+    </div>
   </section>
 
   <!-- ===== Concept ===== -->
@@ -634,6 +649,7 @@
     </div>
     <ul class="footer-links">
       <li><a href="#hero">Home</a></li>
+      <li data-news-nav hidden><a href="#news">News</a></li>
       <li><a href="#concept">Concept</a></li>
       <li><a href="#mascot">Character</a></li>
       <li><a href="#menu">Menu</a></li>
@@ -675,8 +691,17 @@
   </div>
 </div>
 
+<!-- ===== News popup（一覧と、1件ずつの詳しい表示） ===== -->
+<div class="news-modal" id="newsModal" role="dialog" aria-modal="true" aria-label="お知らせ" hidden>
+  <div class="news-backdrop" data-news-close></div>
+  <div class="news-sheet">
+    <button type="button" class="news-close" data-news-close aria-label="閉じる">&times;</button>
+    <div class="news-sheet-body" id="newsSheetBody"></div>
+  </div>
+</div>
+
 <script src="js/config.js?v=10"></script>
 <script src="js/profiles.js?v=17"></script>
-<script src="js/script.js?v=19"></script>
+<script src="js/script.js?v=20"></script>
 </body>
 </html>

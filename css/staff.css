@@ -774,6 +774,21 @@
 .staff-vip-choices select:disabled { opacity: 0.45; }
 .staff-vip-result { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: rgba(201, 162, 75, 0.12); font-weight: 700; overflow-wrap: anywhere; }
 
+/* ---------- お知らせ ---------- */
+.staff-news-images { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.staff-news-thumb { width: 104px; }
+.staff-news-thumb img { width: 104px; height: 104px; display: block; object-fit: cover; border-radius: 10px; background: rgba(0, 0, 0, 0.08); }
+.staff-news-thumb-bar { display: flex; gap: 4px; margin-top: 4px; }
+.staff-news-thumb-bar button { flex: 1; font: inherit; font-size: 0.8rem; padding: 4px 0; color: var(--color-brown); background: transparent; border: 1px solid rgba(201, 162, 75, 0.4); border-radius: 8px; cursor: pointer; }
+.staff-news-thumb-bar button:disabled { opacity: 0.35; cursor: not-allowed; }
+.staff-news-thumb-bar .is-del { color: #B4482F; }
+.staff-news-item { padding: 14px 0; border-top: 1px solid rgba(201, 162, 75, 0.3); }
+.staff-news-item:first-child { border-top: 0; }
+.staff-news-item-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.staff-news-item-title { margin: 6px 0 2px; overflow-wrap: anywhere; }
+.staff-news-item-body { margin: 2px 0; overflow-wrap: anywhere; white-space: pre-line; }
+.staff-file-btn { cursor: pointer; }
+
 /* ---------- アンケート ---------- */
 .staff-survey-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; margin-top: 12px; }
 .staff-survey-title { font-size: 0.9rem; margin: 14px 0 6px; color: var(--color-brown); }
@@ -785,3 +800,5 @@
 .staff-survey-num { text-align: right; color: var(--color-brown-soft); }
 .staff-survey-comment { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.04); font-size: 0.9rem; overflow-wrap: anywhere; }
 .staff-survey-meta { display: inline-block; margin-right: 8px; font-size: 0.75rem; color: var(--color-brown-soft); }
+.staff-news-item .staff-preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.staff-news-item .staff-preview-actions .btn { width: auto; padding: 8px 24px; }

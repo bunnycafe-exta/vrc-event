@@ -680,6 +680,36 @@
           ]
         });
       }
+      case 'newsList': case 'newsSave': case 'newsDelete': case 'newsImage': {
+        if (needOwner()) return needOwner();
+        const list = db.news = db.news || [];
+        const sorted = () => list.slice().sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1)));
+        if (action === 'newsImage') return p.data ? ok({ url: `data:image/jpeg;base64,${p.data}` }) : fail('画像が届いていません');
+        if (action === 'newsSave') {
+          const title = String(p.title || '').replace(/\s+/g, ' ').trim();
+          const body = String(p.body || '').replace(/\r\n?/g, '\n').trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) return fail('日付の形式が正しくありません');
+          if (!title) return fail('タイトルを入力してください');
+          if (title.length > 80) return fail('タイトルは80文字以内にしてください');
+          if (body.length > 5000) return fail('本文は5000文字以内にしてください');
+          const images = (Array.isArray(p.images) ? p.images : []).filter(Boolean);
+          if (images.length > 6) return fail('画像は6枚までです');
+          if (images.some((u) => !/^(https:\/\/|data:image\/)/.test(u))) return fail('画像のURLが正しくありません（https:// で始まるものだけ使えます）');
+          const status = p.status === 'draft' ? 'draft' : 'published';
+          const hit = p.id ? list.find((x) => x.id === p.id) : null;
+          if (p.id && !hit) return fail('このお知らせが見つかりません。画面を更新してください');
+          if (hit) Object.assign(hit, { date: p.date, title, body, images, status });
+          else list.push({ id: String(Date.now()), date: p.date, title, body, images, status, createdAt: String(Date.now()) });
+          demoSave(db);
+        }
+        if (action === 'newsDelete') {
+          const i = list.findIndex((x) => x.id === p.id);
+          if (i < 0) return fail('このお知らせが見つかりません。画面を更新してください');
+          list.splice(i, 1);
+          demoSave(db);
+        }
+        return ok({ items: sorted().map(({ id, date, title, body, images, status }) => ({ id, date, title, body, images, status })) });
+      }
       default: return fail('不明な操作です');
     }
   }
@@ -705,7 +735,7 @@
   }
 
   const OWNER_TAB_KEY = 'exta-owner-tab';
-  const OWNER_TABS = ['status', 'create', 'placement', 'reservations', 'vip', 'survey', 'history', 'manage'];
+  const OWNER_TABS = ['status', 'create', 'placement', 'reservations', 'vip', 'survey', 'news', 'history', 'manage'];
   let ownerTabReady = false;
 
   // オーナー画面のタブ切り替え。選んだタブは、再読み込みしても覚えている
@@ -717,6 +747,7 @@
     if (name === 'reservations') loadReservations(false);
     if (name === 'vip') loadVip(false);
     if (name === 'survey') loadSurvey(false);
+    if (name === 'news') loadNews(false);
     if (name === 'create') loadNextOpen();
     if (name === 'manage') loadMaintenance();
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -739,6 +770,10 @@
     $('reservationList').replaceChildren(); // 予約者の個人情報を画面に残さない
     Object.keys(memoDrafts).forEach((k) => delete memoDrafts[k]); // 次にログインする人に、書きかけのメモを残さない
     $('castEvents').replaceChildren();
+    newsItems = []; // 次にログインする人に、書きかけの内容を残さない
+    $('newsItems').replaceChildren();
+    resetNewsForm();
+    say($('newsMessage'), '');
     say($('castMessageText'), '');
     $('rhDays').replaceChildren();
     $('rhCustomers').replaceChildren();
@@ -1676,6 +1711,212 @@
     });
   }
 
+  /* ---------- お知らせ ---------- */
+
+  const NEWS_IMAGES_MAX = 6;
+  let newsItems = [];
+  let newsImages = []; // フォームに入っている画像のURL（左から順）
+  let lastNewsLoad = 0;
+  let newsBusy = false;
+
+  function todayJst() { return jstNowMinute().slice(0, 10); }
+
+  async function loadNews(force) {
+    if (!force && Date.now() - lastNewsLoad < 10000) return;
+    lastNewsLoad = Date.now();
+    const res = await api('newsList');
+    if (!res.ok) {
+      lastNewsLoad = 0;
+      if (!handleAuthError(res)) say($('newsMessage'), res.error);
+      return;
+    }
+    newsItems = res.items;
+    renderNewsItems();
+    if (!$('newsDate').value) $('newsDate').value = todayJst();
+  }
+
+  function renderNewsImages() {
+    const box = $('newsImages');
+    box.replaceChildren();
+    newsImages.forEach((url, i) => {
+      const cell = el('div', 'staff-news-thumb');
+      const img = el('img');
+      img.src = url;
+      img.alt = `画像${i + 1}`;
+      img.loading = 'lazy';
+      cell.append(img);
+      const bar = el('div', 'staff-news-thumb-bar');
+      [['◀', -1, i === 0, '左へ'], ['▶', 1, i === newsImages.length - 1, '右へ']].forEach(([label, dir, off, aria]) => {
+        const b = el('button', '', label);
+        b.type = 'button';
+        b.disabled = off;
+        b.setAttribute('aria-label', `画像${i + 1}を${aria}`);
+        b.addEventListener('click', () => {
+          const j = i + dir;
+          [newsImages[i], newsImages[j]] = [newsImages[j], newsImages[i]];
+          renderNewsImages();
+        });
+        bar.append(b);
+      });
+      const del = el('button', 'is-del', '×');
+      del.type = 'button';
+      del.setAttribute('aria-label', `画像${i + 1}を外す`);
+      del.addEventListener('click', () => { newsImages.splice(i, 1); renderNewsImages(); });
+      bar.append(del);
+      cell.append(bar);
+      box.append(cell);
+    });
+    $('newsFile').disabled = newsImages.length >= NEWS_IMAGES_MAX;
+  }
+
+  function resetNewsForm() {
+    $('newsId').value = '';
+    $('newsDate').value = todayJst();
+    $('newsStatus').value = 'published';
+    $('newsTitle').value = '';
+    $('newsBody').value = '';
+    $('newsUrl').value = '';
+    newsImages = [];
+    renderNewsImages();
+    $('newsFormTitle').textContent = 'お知らせを書く';
+    $('newsSave').textContent = '保存する';
+    $('newsReset').hidden = true;
+  }
+
+  function editNews(item) {
+    $('newsId').value = item.id;
+    $('newsDate').value = item.date;
+    $('newsStatus').value = item.status;
+    $('newsTitle').value = item.title;
+    $('newsBody').value = item.body;
+    newsImages = item.images.slice();
+    renderNewsImages();
+    $('newsFormTitle').textContent = 'お知らせを直す';
+    $('newsSave').textContent = '直した内容で保存する';
+    $('newsReset').hidden = false;
+    say($('newsMessage'), '');
+    $('newsCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderNewsItems() {
+    const wrap = $('newsItems');
+    wrap.replaceChildren();
+    $('newsEmpty').hidden = newsItems.length > 0;
+    newsItems.forEach((n) => {
+      const item = el('div', 'staff-news-item');
+      const head = el('div', 'staff-news-item-head');
+      head.append(el('span', 'staff-survey-meta', n.date), el('span', 'staff-badge' + (n.status === 'draft' ? ' is-closed' : ''), n.status === 'draft' ? '下書き' : '公開中'));
+      item.append(head, el('p', 'staff-news-item-title', n.title));
+      if (n.body) item.append(el('p', 'staff-muted staff-small staff-news-item-body', n.body.length > 90 ? `${n.body.slice(0, 90)}…` : n.body));
+      if (n.images.length) item.append(el('p', 'staff-muted staff-small', `画像 ${n.images.length}枚`));
+      const actions = el('div', 'staff-preview-actions');
+      const edit = el('button', 'btn btn-outline', '直す');
+      edit.type = 'button';
+      edit.addEventListener('click', () => editNews(n));
+      const del = el('button', 'staff-delete', '削除');
+      del.type = 'button';
+      del.addEventListener('click', () => deleteNews(n));
+      actions.append(edit, del);
+      item.append(actions);
+      wrap.append(item);
+    });
+  }
+
+  // 写真を、長いほうの辺が1600px以内の JPEG に縮める（ドライブへの保存を軽くするため）
+  function shrinkToJpeg(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff'; // 透明な部分が黒くならないように
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('画像を変換できませんでした'))), 'image/jpeg', 0.85);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('画像を読み込めませんでした（JPEG・PNG・WebPなどが使えます）')); };
+      img.src = url;
+    });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+      reader.onerror = () => reject(new Error('画像を読み込めませんでした'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function addNewsFiles(files) {
+    const msg = $('newsMessage');
+    if (newsBusy) return;
+    newsBusy = true;
+    $('newsSave').disabled = true;
+    try {
+      for (const file of files) {
+        if (newsImages.length >= NEWS_IMAGES_MAX) { say(msg, `画像は${NEWS_IMAGES_MAX}枚までです`); break; }
+        say(msg, `「${file.name}」を保存しています…`, true);
+        const res = await api('newsImage', { data: await blobToBase64(await shrinkToJpeg(file)) });
+        if (!res.ok) { if (!handleAuthError(res)) say(msg, res.error); break; }
+        newsImages.push(res.url);
+        renderNewsImages();
+        say(msg, '');
+      }
+    } catch (e) {
+      say(msg, e.message || '画像を追加できませんでした');
+    } finally {
+      newsBusy = false;
+      $('newsSave').disabled = false;
+      $('newsFile').value = '';
+    }
+  }
+
+  function addNewsUrl() {
+    const msg = $('newsMessage');
+    const url = $('newsUrl').value.trim();
+    if (!url) return;
+    if (!/^https:\/\/[^\s]+$/.test(url)) { say(msg, '画像のURLは、https:// で始まるものだけ使えます'); return; }
+    if (newsImages.length >= NEWS_IMAGES_MAX) { say(msg, `画像は${NEWS_IMAGES_MAX}枚までです`); return; }
+    newsImages.push(url);
+    $('newsUrl').value = '';
+    say(msg, '');
+    renderNewsImages();
+  }
+
+  async function saveNews(ev) {
+    ev.preventDefault();
+    if (newsBusy) return;
+    const msg = $('newsMessage');
+    say(msg, '保存しています…', true);
+    const editing = Boolean($('newsId').value);
+    const res = await api('newsSave', {
+      id: $('newsId').value, date: $('newsDate').value, title: $('newsTitle').value, body: $('newsBody').value,
+      images: newsImages, status: $('newsStatus').value
+    });
+    if (!res.ok) { if (!handleAuthError(res)) say(msg, res.error); return; }
+    newsItems = res.items;
+    renderNewsItems();
+    resetNewsForm();
+    say(msg, editing ? 'お知らせを直しました' : 'お知らせを保存しました', true);
+  }
+
+  async function deleteNews(n) {
+    if (!window.confirm(`「${n.title}」を削除します。元に戻せません。よろしいですか？`)) return;
+    const msg = $('newsMessage');
+    const res = await api('newsDelete', { id: n.id });
+    if (!res.ok) { if (!handleAuthError(res)) say(msg, res.error); return; }
+    newsItems = res.items;
+    renderNewsItems();
+    if ($('newsId').value === n.id) resetNewsForm();
+    say(msg, 'お知らせを削除しました', true);
+  }
+
   async function loadVip(force) {
     if (!force && Date.now() - lastVipLoad < 10000) return;
     lastVipLoad = Date.now();
@@ -2130,6 +2371,12 @@
     $('reservationReload').addEventListener('click', () => loadReservations(true));
     $('vipReload').addEventListener('click', () => loadVip(true));
     $('surveyReload').addEventListener('click', () => loadSurvey(true));
+    $('newsReload').addEventListener('click', () => loadNews(true));
+    $('newsForm').addEventListener('submit', saveNews);
+    $('newsReset').addEventListener('click', () => { resetNewsForm(); say($('newsMessage'), ''); });
+    $('newsUrlAdd').addEventListener('click', addNewsUrl);
+    $('newsUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addNewsUrl(); } });
+    $('newsFile').addEventListener('change', (e) => addNewsFiles(Array.from(e.target.files)));
     $('vipDraw').addEventListener('click', vipDraw);
     $('vipDecline').addEventListener('click', () => vipUndo('declined'));
     $('vipVoid').addEventListener('click', () => vipUndo('void'));

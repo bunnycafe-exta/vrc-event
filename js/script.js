@@ -537,6 +537,182 @@ siteNav.querySelectorAll('.nav-link').forEach((link) => {
     .catch(() => { /* 変えないだけ */ });
 })();
 
+// お知らせ: 管理画面（スタッフページ）で書いたものを読み込んで、「News」に出す。
+//  ・トップには、新しい3件まで。4件以上あるときだけ「すべて見る」ボタンを出す
+//  ・1件ずつの詳しい表示（本文・画像）は、ポップアップで開く。「すべて見る」も、同じポップアップ
+//  ・読み込めなかったとき、または1件もないときは、「News」を出さない
+(function setupNews() {
+  const apiUrl = window.EXTA_API_URL;
+  const section = document.getElementById('news');
+  const modal = document.getElementById('newsModal');
+  if (!apiUrl || !section || !modal) return;
+  const listEl = document.getElementById('newsList');
+  const moreBox = document.getElementById('newsMore');
+  const allBtn = document.getElementById('newsAllBtn');
+  const sheet = document.getElementById('newsSheetBody');
+  const HOME_COUNT = 3;
+  let items = [];
+  let lastTrigger = null;
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const dotted = (d) => d.replace(/-/g, '.');
+  const isNew = (d) => Date.now() - new Date(`${d}T00:00:00+09:00`).getTime() < 14 * 86400000;
+
+  // 本文: 空の行で段落、改行はそのまま。http(s):// から始まる文字は、リンクにする（それ以外は、ただの文字）
+  function appendLinked(parent, line) {
+    const re = /https?:\/\/[^\s<>"'）)」』、。]+/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(line))) {
+      if (m.index > last) parent.append(document.createTextNode(line.slice(last, m.index)));
+      const a = make('a', 'news-link', m[0]);
+      a.href = m[0];
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      parent.append(a);
+      last = m.index + m[0].length;
+    }
+    if (last < line.length) parent.append(document.createTextNode(line.slice(last)));
+  }
+
+  function bodyNode(text) {
+    const box = make('div', 'news-body');
+    text.split(/\n{2,}/).filter((para) => para.trim()).forEach((para) => {
+      const p = make('p');
+      para.split('\n').forEach((line, i) => {
+        if (i) p.append(document.createElement('br'));
+        appendLinked(p, line);
+      });
+      box.append(p);
+    });
+    return box;
+  }
+
+  function dateLine(item) {
+    const meta = make('span', 'news-meta');
+    const time = make('time', '', dotted(item.date));
+    time.dateTime = item.date;
+    meta.append(time);
+    if (isNew(item.date)) meta.append(make('span', 'news-new', 'NEW'));
+    return meta;
+  }
+
+  function cardFor(item, fromList) {
+    const li = make('li');
+    const btn = make('button', 'news-card');
+    btn.type = 'button';
+    if (item.images[0]) {
+      const thumb = make('span', 'news-thumb');
+      const img = document.createElement('img');
+      img.src = item.images[0];
+      img.alt = '';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      thumb.append(img);
+      btn.append(thumb);
+    }
+    const text = make('span', 'news-text');
+    text.append(dateLine(item), make('span', 'news-title', item.title));
+    const excerpt = item.body.replace(/\s+/g, ' ').slice(0, 120);
+    if (excerpt) text.append(make('span', 'news-excerpt', excerpt));
+    btn.append(text, make('span', 'news-arrow', '›'));
+    btn.addEventListener('click', (e) => showDetail(item, fromList, e.currentTarget));
+    li.append(btn);
+    return li;
+  }
+
+  function openModal(trigger) {
+    if (modal.hidden) {
+      lastTrigger = trigger || null;
+      modal.hidden = false;
+      document.documentElement.classList.add('news-open');
+    }
+    sheet.scrollTop = 0;
+  }
+
+  function closeModal() {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    document.documentElement.classList.remove('news-open');
+    if (lastTrigger) lastTrigger.focus();
+  }
+
+  function showList(trigger) {
+    sheet.replaceChildren();
+    sheet.append(make('h3', 'news-sheet-title', 'お知らせ'));
+    const ul = make('ul', 'news-list');
+    items.forEach((item) => ul.append(cardFor(item, true)));
+    sheet.append(ul);
+    openModal(trigger);
+  }
+
+  function showDetail(item, fromList, trigger) {
+    sheet.replaceChildren();
+    if (items.length > HOME_COUNT) {
+      const back = make('button', 'news-back', '‹ お知らせ一覧にもどる');
+      back.type = 'button';
+      back.addEventListener('click', () => showList(lastTrigger));
+      sheet.append(back);
+    }
+    sheet.append(dateLine(item), make('h3', 'news-detail-title', item.title));
+    if (item.body) sheet.append(bodyNode(item.body));
+    if (item.images.length) {
+      const photos = make('div', 'news-photos');
+      item.images.forEach((src) => {
+        const a = make('a');
+        a.href = src;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        a.append(img);
+        photos.append(a);
+      });
+      sheet.append(photos);
+    }
+    openModal(fromList ? lastTrigger : trigger);
+  }
+
+  function render() {
+    listEl.replaceChildren();
+    items.slice(0, HOME_COUNT).forEach((item) => listEl.append(cardFor(item, false)));
+    moreBox.hidden = items.length <= HOME_COUNT;
+    allBtn.textContent = `お知らせをすべて見る（全${items.length}件）`;
+    section.hidden = items.length === 0;
+    document.querySelectorAll('[data-news-nav]').forEach((n) => { n.hidden = items.length === 0; });
+  }
+
+  modal.addEventListener('click', (e) => { if (e.target.closest('[data-news-close]')) closeModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+  allBtn.addEventListener('click', (e) => showList(e.currentTarget));
+
+  fetch(`${apiUrl}${apiUrl.includes('?') ? '&' : '?'}news=1`, { cache: 'no-store' })
+    .then((res) => res.json())
+    .then((data) => {
+      if (!data || !data.ok || !Array.isArray(data.news)) return;
+      items = data.news
+        .filter((n) => n && typeof n.title === 'string' && n.title && isDate(String(n.date)))
+        .map((n) => ({
+          date: String(n.date),
+          title: n.title,
+          body: typeof n.body === 'string' ? n.body : '',
+          images: (Array.isArray(n.images) ? n.images : []).filter((u) => typeof u === 'string' && /^https:\/\//.test(u))
+        }));
+      render();
+    })
+    .catch(() => { /* 出さないだけ */ });
+})();
+
 // キャスト／スタッフの切り替え
 (function setupCastTabs() {
   const tabs = Array.from(document.querySelectorAll('.cast-tab'));

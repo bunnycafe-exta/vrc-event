@@ -66,7 +66,25 @@ class AppError extends Error {}
 /* ---------- Web app entry ---------- */
 
 // ブラウザでURLを開いたときの応答。公開サイトの「次回営業日」の表示にも使う（日付と時間だけで、個人の情報は含まない）
-function doGet() {
+// ?sv=… が付いているときは、VRChatワールドのアンケートの回答として記録する
+// ?news=1 が付いているときは、ホームページの「お知らせ」（公開の分だけ）を返す
+function doGet(e) {
+  if (e && e.parameter && e.parameter.news) {
+    try {
+      return json_({ ok: true, news: newsPublic_() });
+    } catch (err) {
+      console.error(err);
+      return json_({ ok: false });
+    }
+  }
+  if (e && e.parameter && e.parameter.sv) {
+    try {
+      recordSurvey_(e);
+    } catch (err) {
+      console.error(err);
+    }
+    return ContentService.createTextOutput('ok');
+  }
   let next = null;
   try {
     next = publicNextOpen_();
@@ -79,7 +97,7 @@ function doGet() {
   } catch (err) {
     console.error(err);
   }
-  return json_({ ok: true, service: 'EXTA staff API', version: 24, next: next, reservationOpen: reservationOpen, maintenance: maintenanceOn_() });
+  return json_({ ok: true, service: 'EXTA staff API', version: 25, next: next, reservationOpen: reservationOpen, maintenance: maintenanceOn_() });
 }
 
 function doPost(e) {
@@ -126,6 +144,11 @@ function route_(req) {
     case 'resetReservationCount': requireOwner_(user); return withLock_(() => resetReservationCount_());
     case 'reservationHistory': requireOwner_(user); return reservationHistory_();
     case 'cancelReservation': requireOwner_(user); return withLock_(() => cancelReservation_(req));
+    case 'survey': requireOwner_(user); return surveyResults_();
+    case 'newsList': requireOwner_(user); return newsList_();
+    case 'newsSave': requireOwner_(user); return withLock_(() => newsSave_(req));
+    case 'newsDelete': requireOwner_(user); return withLock_(() => newsDelete_(req));
+    case 'newsImage': requireOwner_(user); return newsImage_(req);
     case 'vip': requireOwner_(user); return vipState_();
     case 'vipDraw': requireOwner_(user); return withLock_(() => vipDraw_());
     case 'vipUndo': requireOwner_(user); return withLock_(() => vipUndo_(req));
@@ -981,6 +1004,224 @@ function vipSheet_(name, header) {
     if (i < textCols) sh.getRange(2, i + 1, Math.max(1, sh.getMaxRows() - 1), 1).setNumberFormat('@');
   });
   return sh;
+}
+
+/* ---------- アンケート（VRChat の最後のワールドから・匿名） ----------
+ * ワールドのアンケートポストが ?sv=合言葉&r=選んだ番号&t=ひとこと を読みに来る。名前やIDは受け取らない。
+ * r（0〜79）= (満足度-1)*16 + 知ったきっかけ*4 + 良かったところ
+ */
+// 合言葉は、このファイルには書かない（GitHub が公開されていて、見えてしまうため）。
+// Apps Script の「プロジェクトの設定」→「スクリプト プロパティ」に、名前 SURVEY_KEY・値＝ワールド側（TetraSurvey）と同じ合言葉、で入れる。未設定のあいだは、回答を受け付けない
+function surveyKey_() {
+  return String(PropertiesService.getScriptProperties().getProperty('SURVEY_KEY') || '');
+}
+const SURVEY_SHEET = 'アンケート';
+const SURVEY_HEADER = ['receivedAt', 'businessDate', 'stars', 'source', 'best', 'comment'];
+const SURVEY_SOURCES = ['X', '友達', 'VRChatのイベントカレンダー', 'その他'];
+const SURVEY_BESTS = ['接客', 'ドリンク', 'ワールド', 'ギミック'];
+const SURVEY_DAYS = 30; // 画面に出す営業日の数（新しいものから）
+
+function surveyBusinessDate_(d) {
+  // 朝6時より前の回答は、前の日の営業として数える
+  return Utilities.formatDate(new Date(d.getTime() - 6 * 3600 * 1000), TZ, 'yyyy-MM-dd');
+}
+
+function recordSurvey_(e) {
+  const p = e.parameter || {};
+  const key = surveyKey_();
+  if (!key || String(p.sv) !== key) return;
+  let stars = '', source = '', best = '';
+  const r = Number(p.r);
+  if (Number.isInteger(r) && r >= 0 && r < 80) {
+    stars = Math.floor(r / 16) + 1;
+    source = SURVEY_SOURCES[Math.floor(r / 4) % 4];
+    best = SURVEY_BESTS[r % 4];
+  }
+  // ひとことは最後に付いているので、& などが入っていても切れないように、t= から後ろを全部使う
+  let comment = '';
+  const qs = String(e.queryString || '');
+  const at = qs.indexOf('&t=');
+  if (at >= 0) {
+    const raw = qs.slice(at + 3);
+    try { comment = decodeURIComponent(raw.replace(/\+/g, '%20')); } catch (err) { comment = raw; }
+  } else if (p.t) {
+    comment = String(p.t);
+  }
+  comment = comment.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (/^[=+\-@]/.test(comment)) comment = "'" + comment; // スプレッドシートの数式にならないように
+  if (stars === '' && !comment) return;
+  const now = new Date();
+  withLock_(() => {
+    const sh = vipSheet_(SURVEY_SHEET, SURVEY_HEADER);
+    sh.appendRow([Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss'), surveyBusinessDate_(now), stars, source, best, comment]);
+  });
+}
+
+function surveyResults_() {
+  vipSheet_(SURVEY_SHEET, SURVEY_HEADER);
+  const byDate = {};
+  readRows_(SURVEY_SHEET).forEach(r => {
+    const date = asDate_(r.businessDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const day = byDate[date] || (byDate[date] = { date: date, count: 0, starSum: 0, starCount: 0, stars: [0, 0, 0, 0, 0], source: {}, best: {}, comments: [] });
+    day.count++;
+    const st = Number(r.stars);
+    if (st >= 1 && st <= 5) { day.stars[st - 1]++; day.starSum += st; day.starCount++; }
+    const src = String(r.source || ''), bst = String(r.best || '');
+    if (src) day.source[src] = (day.source[src] || 0) + 1;
+    if (bst) day.best[bst] = (day.best[bst] || 0) + 1;
+    const c = String(r.comment || '').replace(/^'/, '');
+    if (c) day.comments.push({ time: asStamp_(r.receivedAt).slice(11, 16), stars: st || 0, text: c });
+  });
+  const days = Object.keys(byDate).sort().reverse().slice(0, SURVEY_DAYS).map(d => {
+    const day = byDate[d];
+    day.average = day.starCount ? Math.round(day.starSum / day.starCount * 10) / 10 : null;
+    delete day.starSum;
+    return day;
+  });
+  return { ok: true, days: days, sources: SURVEY_SOURCES, bests: SURVEY_BESTS };
+}
+
+/* ---------- お知らせ（ホームページに出す。書くのはオーナーだけ） ----------
+ * 「お知らせ」シートに、1行1件で入る。ホームページは、?news=1 でここを読む（公開にした分だけ。下書きは出ない）。
+ * 画像は、Googleドライブの「EXTA お知らせ画像」フォルダに保存して、リンクを知っている人だけが見られる設定にする。
+ * 初めて使うときは、エディタで関数「setupNews」を1回実行する（ドライブを使う許可が必要）
+ */
+const NEWS_SHEET = 'お知らせ';
+const NEWS_HEADER = ['id', 'date', 'title', 'body', 'images', 'status', 'createdAt', 'updatedAt'];
+const NEWS_TITLE_MAX = 80;
+const NEWS_BODY_MAX = 5000;
+const NEWS_IMAGES_MAX = 6;
+const NEWS_IMAGE_BYTES_MAX = 3 * 1024 * 1024; // 画面側で縮めてから送るので、ふつうは数百KB
+const NEWS_PUBLIC_MAX = 100;                  // ホームページに渡す件数（新しいものから）
+const NEWS_FOLDER_NAME = 'EXTA お知らせ画像';
+const NEWS_CACHE_KEY = 'news_public_v1';
+
+function setupNews() {
+  newsSheet_();
+  const folder = newsFolder_();
+  notify_('お知らせの準備ができました。画像の保存先：' + folder.getName());
+}
+
+function newsSheet_() {
+  const ss = ss_();
+  let sh = ss.getSheetByName(NEWS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(NEWS_SHEET);
+    sh.getRange(1, 1, 1, NEWS_HEADER.length).setValues([NEWS_HEADER]).setFontWeight('bold');
+    // 日付や本文が、勝手に別の形（数式など）に変わらないように、文字として扱う
+    sh.getRange(2, 1, sh.getMaxRows() - 1, NEWS_HEADER.length).setNumberFormat('@');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function newsFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('NEWS_FOLDER_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) { /* 消えているときは、作り直す */ }
+  }
+  const folder = DriveApp.createFolder(NEWS_FOLDER_NAME);
+  props.setProperty('NEWS_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+function newsRows_() {
+  newsSheet_();
+  return readRows_(NEWS_SHEET).filter(r => String(r.id)).map(r => ({
+    row: r._row,
+    id: String(r.id),
+    date: asDate_(r.date),
+    title: String(r.title),
+    body: String(r.body),
+    images: String(r.images || '').split('\n').map(x => x.trim()).filter(Boolean),
+    status: String(r.status) === 'draft' ? 'draft' : 'published',
+    createdAt: asStamp_(r.createdAt)
+  }));
+}
+
+// 日付の新しい順（同じ日は、あとから書いたものが上）
+function newsSorted_(list) {
+  return list.slice().sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1)));
+}
+
+function newsOut_(n) {
+  return { id: n.id, date: n.date, title: n.title, body: n.body, images: n.images, status: n.status };
+}
+
+function newsList_() {
+  return { ok: true, items: newsSorted_(newsRows_()).map(newsOut_) };
+}
+
+// ホームページ用。公開の分だけ。しばらく覚えておいて、保存・削除のときに消す
+function newsPublic_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(NEWS_CACHE_KEY);
+  if (hit) {
+    try { return JSON.parse(hit); } catch (e) { /* 読み直す */ }
+  }
+  const list = newsSorted_(newsRows_()).filter(n => n.status === 'published').slice(0, NEWS_PUBLIC_MAX)
+    .map(n => ({ id: n.id, date: n.date, title: n.title, body: n.body, images: n.images }));
+  try { cache.put(NEWS_CACHE_KEY, JSON.stringify(list), 300); } catch (e) { /* 大きすぎるときは、覚えないだけ */ }
+  return list;
+}
+
+function newsSave_(req) {
+  const date = checkDate_(req.date);
+  const title = String(req.title || '').replace(/\s+/g, ' ').trim();
+  const body = String(req.body || '').replace(/\r\n?/g, '\n').trim();
+  if (!title) fail_('タイトルを入力してください');
+  if (title.length > NEWS_TITLE_MAX) fail_('タイトルは' + NEWS_TITLE_MAX + '文字以内にしてください');
+  if (body.length > NEWS_BODY_MAX) fail_('本文は' + NEWS_BODY_MAX + '文字以内にしてください');
+  const images = (Array.isArray(req.images) ? req.images : []).map(x => String(x).trim()).filter(Boolean);
+  if (images.length > NEWS_IMAGES_MAX) fail_('画像は' + NEWS_IMAGES_MAX + '枚までです');
+  images.forEach(u => {
+    if (u.length > 500 || !/^https:\/\/[^\s]+$/.test(u)) fail_('画像のURLが正しくありません（https:// で始まるものだけ使えます）');
+  });
+  const status = req.status === 'draft' ? 'draft' : 'published';
+
+  const sh = newsSheet_();
+  const now = nowSecond_();
+  const id = String(req.id || '');
+  if (id) {
+    const hit = newsRows_().find(n => n.id === id);
+    if (!hit) fail_('このお知らせが見つかりません。画面を更新してください');
+    sh.getRange(hit.row, 2, 1, 5).setNumberFormat('@').setValues([[date, title, body, images.join('\n'), status]]);
+    sh.getRange(hit.row, 8).setNumberFormat('@').setValue(now);
+  } else {
+    const row = Math.max(sh.getLastRow(), 1) + 1;
+    const newId = Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+    sh.getRange(row, 1, 1, NEWS_HEADER.length).setNumberFormat('@').setValues([[newId, date, title, body, images.join('\n'), status, now, now]]);
+  }
+  CacheService.getScriptCache().remove(NEWS_CACHE_KEY);
+  return newsList_();
+}
+
+function newsDelete_(req) {
+  const hit = newsRows_().find(n => n.id === String(req.id || ''));
+  if (!hit) fail_('このお知らせが見つかりません。画面を更新してください');
+  newsSheet_().deleteRow(hit.row);
+  CacheService.getScriptCache().remove(NEWS_CACHE_KEY);
+  return newsList_();
+}
+
+// 画像（画面側で縮めた JPEG を、base64 で受け取る）をドライブに保存して、表示用のURLを返す
+function newsImage_(req) {
+  const data = String(req.data || '');
+  if (!data) fail_('画像が届いていません');
+  let bytes;
+  try {
+    bytes = Utilities.base64Decode(data);
+  } catch (e) {
+    fail_('画像を読み込めませんでした');
+  }
+  if (bytes.length > NEWS_IMAGE_BYTES_MAX) fail_('画像が大きすぎます（3MBまで）');
+  if (!(bytes.length > 3 && bytes[0] === -1 && bytes[1] === -40 && bytes[2] === -1)) fail_('JPEG形式の画像を送ってください');
+  const name = 'news-' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmmss') + '.jpg';
+  const file = newsFolder_().createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return { ok: true, url: 'https://lh3.googleusercontent.com/d/' + file.getId() };
 }
 
 function vipLog_() {
