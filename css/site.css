@@ -1793,10 +1793,10 @@ html.profile-open { overflow: hidden; }
   --news-w: 720px;
   --news-radius: 24px;
   --news-pad-x: clamp(20px, 4vw, 38px);
-  --news-close-top: 12px;
-  --news-close-right: 12px;
-  --news-close-size: 40px;
-  --news-scroll-w: 10px;
+  --news-close-top: 27px;
+  --news-close-right: 34px;
+  --news-close-size: 39px;
+  --news-scroll-w: 16px;
   --news-scroll-thumb: #8daa6b;
   --news-scroll-track: rgba(78, 122, 68, 0.12);
   --news-img-radius: 12px;
@@ -1881,6 +1881,7 @@ html.profile-open { overflow: hidden; }
 html.news-open { overflow: hidden; }
 
 @media (max-width: 860px) {
+  .news-modal { --news-close-top: 12px; --news-close-right: 12px; --news-close-size: 40px; --news-scroll-w: 8px; }
   .news-sheet-body { padding-top: 48px; }
   .news-arrow { display: none; }
 }
