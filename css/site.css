@@ -1788,6 +1788,18 @@ html.profile-open { overflow: hidden; }
   align-items: center;
   justify-content: center;
   padding: 20px;
+
+  /* ポップアップの見た目の調整値（js/tune.js の調整パネル、?tune=1 で動かせる） */
+  --news-w: 720px;
+  --news-radius: 24px;
+  --news-pad-x: clamp(20px, 4vw, 38px);
+  --news-close-top: 12px;
+  --news-close-right: 12px;
+  --news-close-size: 40px;
+  --news-scroll-w: 10px;
+  --news-scroll-thumb: #8daa6b;
+  --news-scroll-track: rgba(78, 122, 68, 0.12);
+  --news-img-radius: 12px;
 }
 
 .news-modal[hidden] { display: none; }
@@ -1802,25 +1814,35 @@ html.profile-open { overflow: hidden; }
 
 .news-sheet {
   position: relative;
-  width: min(720px, 100%);
+  width: min(var(--news-w), 100%);
   max-height: min(90vh, 820px);
   background: var(--paper);
   border: 1px solid rgba(78, 122, 68, 0.45);
-  border-radius: 24px;
+  border-radius: var(--news-radius);
   box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.85);
   overflow: hidden;
   animation: profileIn 0.3s ease;
 }
 
-.news-sheet-body { max-height: min(90vh, 820px); padding: 40px clamp(20px, 4vw, 38px) 34px; overflow-y: auto; }
+.news-sheet-body { max-height: min(90vh, 820px); padding: 40px var(--news-pad-x) 34px; overflow-y: auto; }
+
+/* スクロールバー（Chrome・Edge・Safari は太さと色を、Firefox は色だけ） */
+@supports selector(::-webkit-scrollbar) {
+  .news-sheet-body::-webkit-scrollbar { width: var(--news-scroll-w); }
+  .news-sheet-body::-webkit-scrollbar-track { background: var(--news-scroll-track); border-radius: 999px; margin: calc(var(--news-radius) * 0.6) 0; }
+  .news-sheet-body::-webkit-scrollbar-thumb { background: var(--news-scroll-thumb); border-radius: 999px; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  .news-sheet-body { scrollbar-width: thin; scrollbar-color: var(--news-scroll-thumb) var(--news-scroll-track); }
+}
 
 .news-close {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: var(--news-close-top);
+  right: var(--news-close-right);
   z-index: 2;
-  width: 40px;
-  height: 40px;
+  width: var(--news-close-size);
+  height: var(--news-close-size);
   font-size: 1.5rem;
   line-height: 1;
   color: var(--ink);
@@ -1854,7 +1876,7 @@ html.profile-open { overflow: hidden; }
 
 .news-photos { display: grid; gap: 14px; margin-top: 8px; }
 .news-photos a { display: block; }
-.news-photos img { width: 100%; height: auto; display: block; border-radius: 12px; background: var(--sage); }
+.news-photos img { width: 100%; height: auto; display: block; border-radius: var(--news-img-radius); background: var(--sage); }
 
 html.news-open { overflow: hidden; }
 

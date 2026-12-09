@@ -730,3 +730,10 @@ siteNav.querySelectorAll('.nav-link').forEach((link) => {
     });
   });
 })();
+
+// 見た目の調整パネル: アドレスに ?tune=1 を付けたときだけ読み込む（お客様の画面には何も出ない）
+if (/[?&]tune(=|&|$)/.test(location.search)) {
+  const tuneScript = document.createElement('script');
+  tuneScript.src = 'js/tune.js?v=1';
+  document.body.append(tuneScript);
+}
