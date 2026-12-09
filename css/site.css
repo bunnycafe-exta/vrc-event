@@ -1718,7 +1718,7 @@ html.profile-open { overflow: hidden; }
 
 .news[hidden] { display: none; }
 
-.news-list { display: grid; gap: clamp(12px, 1.8vw, 18px); max-width: 860px; list-style: none; }
+.news-list { display: grid; gap: clamp(12px, 1.8vw, 18px); list-style: none; }
 
 .news-card {
   width: 100%;
@@ -1777,7 +1777,7 @@ html.profile-open { overflow: hidden; }
 
 .news-arrow { flex: 0 0 auto; font-size: var(--fs-xl); color: var(--leaf); }
 
-.news-more { margin-top: clamp(20px, 3vw, 30px); max-width: 860px; text-align: center; }
+.news-more { margin-top: clamp(20px, 3vw, 30px); text-align: center; }
 
 /* ポップアップ（プロフィールと同じ、やわらかい紙のカード） */
 .news-modal {
